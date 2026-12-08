@@ -1,21 +1,50 @@
-import os
+"""Functions for cleaning, encoding, and scaling features without data leakage."""
 import pandas as pd
-from .load_data import load_dataset
+from sklearn.preprocessing import StandardScaler
 
+def clean_dataset(
+    X_train: pd.DataFrame,
+    X_val: pd.DataFrame,
+    X_test: pd.DataFrame,
+):
+    """Clean missing values, one-hot encode categories, and scale features."""
+    n_train = len(X_train)
+    n_val = len(X_val)
+    combined = pd.concat([X_train, X_val, X_test], ignore_index=True)
+    for col in combined.columns:
+        if combined[col].dtype == object:
+            converted = pd.to_numeric(combined[col], errors="coerce")
+            non_null_ratio = converted.notna().mean()
+            if non_null_ratio > 0.8:
+                combined[col] = converted
 
-def clean_dataset(df: pd.DataFrame) -> pd.DataFrame:
-    """Clean the dataset by dropping rows with missing values."""
-    return df.dropna().copy()
+    num_cols = combined.select_dtypes(include="number").columns
+    cat_cols = combined.select_dtypes(exclude="number").columns
 
+    for col in num_cols:
+        train_median = combined.iloc[:n_train][col].median()
+        combined[col] = combined[col].fillna(train_median)
+    for col in cat_cols:
+        combined[col] = combined[col].fillna("Missing").astype(str)
 
-if __name__ == "__main__":
-    # Load the raw dataset
-    raw = load_dataset("data/raw/card_transdata.csv")
-    # Clean the dataset
-    cleaned = clean_dataset(raw)
-    # Ensure the processed directory exists
-    os.makedirs("data/processed", exist_ok=True)
-    # Save the cleaned data
-    processed_path = "data/processed/card_transdata_clean.csv"
-    cleaned.to_csv(processed_path, index=False)
-    print(f"Cleaned data saved to {processed_path}")
+    encoded = pd.get_dummies(combined, columns=cat_cols, drop_first=False)
+    X_train_enc = encoded.iloc[:n_train].copy()
+    X_val_enc = encoded.iloc[n_train : n_train + n_val].copy()
+    X_test_enc = encoded.iloc[n_train + n_val :].copy()
+    scaler = StandardScaler()
+    X_train_scaled = pd.DataFrame(
+        scaler.fit_transform(X_train_enc),
+        columns=X_train_enc.columns,
+        index=X_train_enc.index,
+    )
+    X_val_scaled = pd.DataFrame(
+        scaler.transform(X_val_enc),
+        columns=X_val_enc.columns,
+        index=X_val_enc.index,
+    )
+    X_test_scaled = pd.DataFrame(
+        scaler.transform(X_test_enc),
+        columns=X_test_enc.columns,
+        index=X_test_enc.index,
+    )
+    return X_train_scaled, X_val_scaled, X_test_scaled
