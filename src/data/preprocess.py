@@ -1,6 +1,22 @@
 """Functions for cleaning, encoding, and scaling features without data leakage."""
 import pandas as pd
+from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
+
+def split_data(
+    X: pd.DataFrame,
+    y: pd.Series,
+    test_size: float = 0.3,
+    random_state: int = 42,
+):
+    """Split features and target into 70% train and 30% validation sets."""
+    return train_test_split(
+        X,
+        y,
+        test_size=test_size,
+        random_state=random_state,
+        stratify=y,
+    )
 
 def clean_dataset(
     X_train: pd.DataFrame,
