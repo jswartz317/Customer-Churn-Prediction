@@ -1,73 +1,45 @@
-"""Utility helpers for model training and evaluation."""
-
-import matplotlib.pyplot as plt
+import os
 import pandas as pd
-from sklearn.metrics import roc_auc_score, roc_curve
-from sklearn.model_selection import train_test_split
+from sklearn.metrics import accuracy_score
+
+from src.data.load_data import load_dataset
+from src.data.preprocess import clean_dataset
+from src.models.dt_model import train_dt_model
+from src.models.dumb_model import train_dumb_model
+from src.models.knn_model import train_knn_model
+from src.models.train_model import split_data
 
 SEED = 123
-TARGET_COL = "Churn"
-ID_COL = "CustomerID"
 
-def split_data(
-    df: pd.DataFrame,
-    val_size: float = 0.30,
-    seed: int = SEED,
-):
-    """Split training dataframe into 70% train and 30% validation sets."""
-    drop_cols = [col for col in [TARGET_COL, ID_COL] if col in df.columns]
-    X = df.drop(columns=drop_cols)
-    y = df[TARGET_COL].astype(int)
+def main():
+    train_df = load_dataset("data/raw/train.csv")
+    test_df = load_dataset("data/raw/test.csv")
 
-    X_train, X_val, y_train, y_val = train_test_split(
-        X,
-        y,
-        test_size=val_size,
-        random_state=seed,
-        stratify=y,
+    X_full = train_df.drop(columns=["Churn", "CustomerID"], errors="ignore")
+    y_full = train_df["Churn"].astype(int)
+    X_test_raw = test_df.drop(columns=["CustomerID"], errors="ignore")
+
+    X_train_raw, X_val_raw, y_train, y_val = split_data(
+        X_full, y_full, test_size=0.30, seed=SEED
     )
-    return X_train, X_val, y_train, y_val
 
-def plot_roc_curve(y_true, y_score, label: str) -> float:
-    """Plot a single ROC curve and return the ROC AUC score."""
-    fpr, tpr, _ = roc_curve(y_true, y_score)
-    auc = roc_auc_score(y_true, y_score)
+    X_train, X_val, X_test = clean_dataset(X_train_raw, X_val_raw, X_test_raw)
 
-    plt.figure()
-    plt.plot(fpr, tpr, label=f"{label} (AUC = {auc:.4f})")
-    plt.plot([0, 1], [0, 1], "--", color="gray", label="Random (AUC = 0.5000)")
-    plt.xlabel("False Positive Rate")
-    plt.ylabel("True Positive Rate")
-    plt.title(f"ROC Curve - {label}")
-    plt.legend(loc="lower right")
-    plt.tight_layout()
-    plt.show()
-    return auc
+    dumb_model = train_dumb_model(X_train, y_train)
+    knn_model = train_knn_model(X_train, y_train)
+    dt_model = train_dt_model(X_train, y_train)
 
-def plot_multiple_roc_curves(y_true, scores_by_label: dict[str, object]) -> dict[str, float]:
-    """Plot ROC curves for multiple models on a single figure and return AUCs."""
-    aucs: dict[str, float] = {}
+    for name, model in [("Dumb", dumb_model), ("KNN", knn_model), ("DT", dt_model)]:
+        preds = model.predict(X_val)
+        print(name, "val accuracy:", accuracy_score(y_val, preds))
 
-    plt.figure(figsize=(8, 6))
-    for label, y_score in scores_by_label.items():
-        fpr, tpr, _ = roc_curve(y_true, y_score)
-        auc = roc_auc_score(y_true, y_score)
-        aucs[label] = auc
-        plt.plot(fpr, tpr, label=f"{label} (AUC = {auc:.4f})")
-    plt.plot([0, 1], [0, 1], "--", color="gray", label="Random (AUC = 0.5000)")
-    plt.xlabel("False Positive Rate")
-    plt.ylabel("True Positive Rate")
-    plt.title("Validation ROC Curves - Model Comparison")
-    plt.legend(loc="lower right")
-    plt.tight_layout()
-    plt.show()
-    return aucs
+    os.makedirs("outputs", exist_ok=True)
+    test_preds = dt_model.predict(X_test)
+    submission = pd.DataFrame({
+        "CustomerID": test_df["CustomerID"],
+        "Churn": test_preds,
+    })
+    submission.to_csv("outputs/submission.csv", index=False)
 
 if __name__ == "__main__":
-    from src.data.load_data import load_dataset
-    from src.data.preprocess import clean_dataset
-    raw = load_dataset("data/raw/train.csv")
-    clean = clean_dataset(raw)
-    X_train, X_val, y_train, y_val = split_data(clean)
-    print("Train size:", X_train.shape)
-    print("Validation size:", X_val.shape)
+    main()
