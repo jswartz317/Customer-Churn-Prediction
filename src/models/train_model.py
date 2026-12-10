@@ -1,45 +1,87 @@
-import os
+import numpy as np
 import pandas as pd
-from sklearn.metrics import accuracy_score
+from sklearn.ensemble import (
+    ExtraTreesClassifier,
+    HistGradientBoostingClassifier,
+    RandomForestClassifier,
+)
+from sklearn.metrics import roc_auc_score
+from sklearn.model_selection import StratifiedKFold
 
-from src.data.load_data import load_dataset
 from src.data.preprocess import clean_dataset
-from src.models.dt_model import train_dt_model
-from src.models.dumb_model import train_dumb_model
-from src.models.knn_model import train_knn_model
-from src.models.train_model import split_data
 
-SEED = 123
+def to_percentile_rank(probs):
+    ranks = pd.Series(probs).rank(pct=True)
+    return ranks.to_numpy()
 
-def main():
-    train_df = load_dataset("data/raw/train.csv")
-    test_df = load_dataset("data/raw/test.csv")
+def blend_rank_predictions(hgb_preds, rf_preds, et_preds):
+    hgb_rank = to_percentile_rank(hgb_preds)
+    rf_rank = to_percentile_rank(rf_preds)
+    et_rank = to_percentile_rank(et_preds)
+    blended = 0.50 * hgb_rank + 0.30 * rf_rank + 0.20 * et_rank
+    return blended
 
-    X_full = train_df.drop(columns=["Churn", "CustomerID"], errors="ignore")
-    y_full = train_df["Churn"].astype(int)
-    X_test_raw = test_df.drop(columns=["CustomerID"], errors="ignore")
+def run_5fold_training(X_full_raw, y_full, X_test_raw, n_splits=5, seed=123):
+    y_arr = y_full.to_numpy()
+    skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=seed)
+    oof_hgb = np.zeros(len(X_full_raw))
+    oof_rf = np.zeros(len(X_full_raw))
+    oof_et = np.zeros(len(X_full_raw))
+    test_hgb_ranks = np.zeros(len(X_test_raw))
+    test_rf_ranks = np.zeros(len(X_test_raw))
+    test_et_ranks = np.zeros(len(X_test_raw))
+    fold_num = 1
+    for tr_idx, va_idx in skf.split(X_full_raw, y_arr):
+        X_tr_part = X_full_raw.iloc[tr_idx]
+        X_va_part = X_full_raw.iloc[va_idx]
+        y_tr = y_arr[tr_idx]
+        y_va = y_arr[va_idx]
+        X_tr, X_va, X_te = clean_dataset(X_tr_part, X_va_part, X_test_raw)
+        hgb = HistGradientBoostingClassifier(
+            max_iter=400,
+            learning_rate=0.03,
+            max_leaf_nodes=31,
+            min_samples_leaf=50,
+            l2_regularization=1.0,
+            random_state=seed + fold_num,
+        )
+        hgb.fit(X_tr, y_tr)
+        va_hgb = hgb.predict_proba(X_va)[:, 1]
+        te_hgb = hgb.predict_proba(X_te)[:, 1]
+        oof_hgb[va_idx] = va_hgb
+        test_hgb_ranks = test_hgb_ranks + to_percentile_rank(te_hgb) / n_splits
+        rf = RandomForestClassifier(
+            n_estimators=200,
+            min_samples_leaf=10,
+            random_state=seed + fold_num,
+            n_jobs=-1,
+        )
+        rf.fit(X_tr, y_tr)
+        va_rf = rf.predict_proba(X_va)[:, 1]
+        te_rf = rf.predict_proba(X_te)[:, 1]
+        oof_rf[va_idx] = va_rf
+        test_rf_ranks = test_rf_ranks + to_percentile_rank(te_rf) / n_splits
+        et = ExtraTreesClassifier(
+            n_estimators=200,
+            min_samples_leaf=10,
+            random_state=seed + fold_num,
+            n_jobs=-1,
+        )
+        et.fit(X_tr, y_tr)
+        va_et = et.predict_proba(X_va)[:, 1]
+        te_et = et.predict_proba(X_te)[:, 1]
+        oof_et[va_idx] = va_et
+        test_et_ranks = test_et_ranks + to_percentile_rank(te_et) / n_splits
+        fold_auc = roc_auc_score(y_va, va_hgb)
+        print("Fold", fold_num, "HistGB ROC AUC:", round(fold_auc, 4))
+        fold_num = fold_num + 1
+    oof_blend = blend_rank_predictions(oof_hgb, oof_rf, oof_et)
+    scores = {
+        "HistGB": float(roc_auc_score(y_arr, oof_hgb)),
+        "RandomForest": float(roc_auc_score(y_arr, oof_rf)),
+        "ExtraTrees": float(roc_auc_score(y_arr, oof_et)),
+        "RankBlend": float(roc_auc_score(y_arr, oof_blend)),
+    }
 
-    X_train_raw, X_val_raw, y_train, y_val = split_data(
-        X_full, y_full, test_size=0.30, seed=SEED
-    )
-
-    X_train, X_val, X_test = clean_dataset(X_train_raw, X_val_raw, X_test_raw)
-
-    dumb_model = train_dumb_model(X_train, y_train)
-    knn_model = train_knn_model(X_train, y_train)
-    dt_model = train_dt_model(X_train, y_train)
-
-    for name, model in [("Dumb", dumb_model), ("KNN", knn_model), ("DT", dt_model)]:
-        preds = model.predict(X_val)
-        print(name, "val accuracy:", accuracy_score(y_val, preds))
-
-    os.makedirs("outputs", exist_ok=True)
-    test_preds = dt_model.predict(X_test)
-    submission = pd.DataFrame({
-        "CustomerID": test_df["CustomerID"],
-        "Churn": test_preds,
-    })
-    submission.to_csv("outputs/submission.csv", index=False)
-
-if __name__ == "__main__":
-    main()
+    final_test_preds = 0.50 * test_hgb_ranks + 0.30 * test_rf_ranks + 0.20 * test_et_ranks
+    return final_test_preds, scores
