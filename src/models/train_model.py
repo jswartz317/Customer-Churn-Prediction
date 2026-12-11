@@ -7,7 +7,6 @@ from sklearn.ensemble import (
 )
 from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import StratifiedKFold
-
 from src.data.preprocess import clean_dataset
 
 def to_percentile_rank(probs):
