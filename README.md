@@ -4,7 +4,7 @@ This project predicts whether a customer will churn (continue to pay for a subsc
 
 ## What Each File Does
 
-The `data/` folder stores the raw `train.csv` and `test.csv` files, `notebooks/` holds exploratory notebooks, and `tests/` is for checking the code.
+The `data/` folder stores the raw `test.csv` file, `src/` holds the rest
 
 Inside `src/`:
 - `data/load_data.py` loads CSV files into pandas DataFrames.
