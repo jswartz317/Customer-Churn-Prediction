@@ -2,11 +2,9 @@ import os
 import numpy as np
 import pandas as pd
 
-
 def to_percentile_rank(probs):
     ranks = pd.Series(probs).rank(pct=True)
     return ranks.to_numpy()
-
 
 def verify_submission(sub_df, test_raw):
     assert len(sub_df) == len(test_raw), "Row count does not match test.csv"
@@ -18,12 +16,10 @@ def verify_submission(sub_df, test_raw):
     assert not pd.isna(churn_vals).any(), "Found NaN values in Churn"
     assert np.isfinite(churn_vals).all(), "Found infinite values in Churn"
 
-
 def save_submission(test_ids, test_preds, test_raw, out_path):
     out_dir = os.path.dirname(out_path)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
-
     sub_df = pd.DataFrame({
         "CustomerID": test_ids,
         "Churn": test_preds,
